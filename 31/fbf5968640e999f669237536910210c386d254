@@ -1,0 +1,19 @@
+Cargo.toml
+  s_36452ee0e20b6a::t_7cce78038e56db 3
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "31fbf5968640e999f669237536910210c386d254",
+  "prompts": {},
+  "sessions": {
+    "s_36452ee0e20b6a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2159f-544f-7241-9d4d-3025fe01256d",
+        "model": "syncore/deepseek-flash"
+      },
+      "human_author": "princeofdream <princeofdream@outlook.com>"
+    }
+  }
+}
