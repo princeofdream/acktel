@@ -65,15 +65,34 @@ echo ""
 # ---------------------------------------------------------------------------
 # Check Rust toolchain
 # ---------------------------------------------------------------------------
-for tool in rustc cargo; do
-    if ! command -v "$tool" &> /dev/null; then
-        echo "Error: $tool not found. Install Rust: https://rustup.rs"
-        exit 1
-    fi
-done
+RUSTC_BIN="$(command -v rustc || true)"
+CARGO_BIN="$(command -v cargo || true)"
 
-echo "rustc : $(rustc --version)"
-echo "cargo : $(cargo --version)"
+# Prefer the rustup-managed toolchain when one is available. On systems that
+# have both rustup and a standalone compiler (e.g. Homebrew rustc on macOS),
+# PATH may resolve to the standalone compiler, while `rustup target add`
+# installs target standard libraries only into the rustup toolchain.
+if command -v rustup &> /dev/null; then
+    RUSTUP_RUSTC="$(rustup which rustc 2>/dev/null || true)"
+    RUSTUP_CARGO="$(rustup which cargo 2>/dev/null || true)"
+    if [[ -n "$RUSTUP_RUSTC" && -n "$RUSTUP_CARGO" && -x "$RUSTUP_RUSTC" && -x "$RUSTUP_CARGO" ]]; then
+        RUSTC_BIN="$RUSTUP_RUSTC"
+        CARGO_BIN="$RUSTUP_CARGO"
+    fi
+fi
+
+if [[ -z "$RUSTC_BIN" || -z "$CARGO_BIN" || ! -x "$RUSTC_BIN" || ! -x "$CARGO_BIN" ]]; then
+    echo "Error: rustc/cargo not found. Install Rust: https://rustup.rs"
+    exit 1
+fi
+
+# Make sure cargo and its child processes use the same compiler that we probe
+# below (important when PATH rustc/cargo are not the rustup-managed ones).
+export RUSTC="$RUSTC_BIN"
+export PATH="$(dirname "$RUSTC_BIN"):$PATH"
+
+echo "rustc : $("$RUSTC_BIN" --version)"
+echo "cargo : $("$CARGO_BIN" --version)"
 echo ""
 
 # ---------------------------------------------------------------------------
@@ -114,9 +133,24 @@ CARGO_ARGS=("--manifest-path" "$SCRIPT_DIR/Cargo.toml" "--release")
 
 if [[ $IS_CROSS -eq 1 ]]; then
     echo "Cross-compiling: $NATIVE_ARCH -> $ARCH ($TARGET_TRIPLE)"
-    if ! rustup target list --installed 2>/dev/null | grep -q "$TARGET_TRIPLE"; then
-        echo "Installing Rust target: $TARGET_TRIPLE"
-        rustup target add "$TARGET_TRIPLE"
+    TARGET_LIBDIR="$("$RUSTC_BIN" --print target-libdir --target "$TARGET_TRIPLE" 2>/dev/null || true)"
+    target_std_installed() {
+        [[ -n "$TARGET_LIBDIR" && -d "$TARGET_LIBDIR" ]] && compgen -G "$TARGET_LIBDIR/libstd-*" > /dev/null
+    }
+    if ! target_std_installed; then
+        if [[ -n "${RUSTUP_RUSTC:-}" && "$RUSTC_BIN" == "$RUSTUP_RUSTC" ]] && command -v rustup &> /dev/null; then
+            echo "Installing Rust target: $TARGET_TRIPLE"
+            rustup target add "$TARGET_TRIPLE"
+            TARGET_LIBDIR="$("$RUSTC_BIN" --print target-libdir --target "$TARGET_TRIPLE" 2>/dev/null || true)"
+        fi
+    fi
+    if ! target_std_installed; then
+        echo "Error: Rust standard library for target $TARGET_TRIPLE is not installed."
+        echo "  Compiler: $RUSTC_BIN"
+        echo "  Install it with: rustup target add $TARGET_TRIPLE"
+        echo "  If rustc/cargo come from a standalone toolchain rather than rustup,"
+        echo "  install its $TARGET_TRIPLE target or put the rustup toolchain first in PATH."
+        exit 1
     fi
     CARGO_ARGS+=("--target" "$TARGET_TRIPLE")
 else
@@ -128,7 +162,7 @@ fi
 # ---------------------------------------------------------------------------
 if [[ "$CLEAN" == "1" ]]; then
     echo "Cleaning..."
-    cargo clean --manifest-path "$SCRIPT_DIR/Cargo.toml"
+    "$CARGO_BIN" clean --manifest-path "$SCRIPT_DIR/Cargo.toml"
 fi
 
 # ---------------------------------------------------------------------------
@@ -137,7 +171,7 @@ fi
 echo ""
 echo "Building release binary..."
 
-cargo build "${CARGO_ARGS[@]}"
+"$CARGO_BIN" build "${CARGO_ARGS[@]}"
 
 # ---------------------------------------------------------------------------
 # Install binary + library
